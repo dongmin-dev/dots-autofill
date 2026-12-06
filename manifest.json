@@ -2,12 +2,22 @@
   "manifest_version": 3,
   "name": "Dots Autofill",
   "description": "Fill saved logins on sites you choose after unlocking your local vault.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "140",
   "permissions": ["storage", "scripting"],
   "optional_host_permissions": ["https://*/*"],
   "incognito": "not_allowed",
   "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_title": "Dots Autofill" },
+  "icons": {
+    "16": "icons/dots-16.png",
+    "32": "icons/dots-32.png",
+    "48": "icons/dots-48.png",
+    "128": "icons/dots-128.png"
+  },
+  "action": {
+    "default_title": "Dots Autofill",
+    "default_popup": "options.html",
+    "default_icon": { "16": "icons/dots-16.png", "32": "icons/dots-32.png" }
+  },
   "options_ui": { "page": "options.html", "open_in_tab": true }
 }

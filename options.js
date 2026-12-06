@@ -1,4 +1,4 @@
-import { httpsOrigin, siteAccess } from './site.js';
+import { httpsOrigin } from './site.js';
 
 const get = id => document.getElementById(id);
 const passphrase = get('passphrase');
@@ -7,6 +7,7 @@ const unlockForm = get('unlock-form');
 const saveForm = get('save-form');
 const sites = get('sites');
 const siteInput = get('origin');
+const removeDialog = get('remove-dialog');
 let busy = false;
 
 async function send(type, fields = {}) {
@@ -36,15 +37,12 @@ function siteRow(origin) {
   button.textContent = 'Remove';
   button.setAttribute('aria-label', `Remove login for ${origin}`);
   button.addEventListener('click', () => {
-    if (busy || !window.confirm(`Remove the saved login for ${origin}?`)) {
+    if (busy) {
       return;
     }
-    void run(async () => {
-      await send('remove', { origin });
-      await refresh();
-      siteInput.focus();
-      return 'Login removed.';
-    });
+    get('remove-site').textContent = origin;
+    removeDialog.returnValue = '';
+    removeDialog.showModal();
   });
   row.append(label, button);
   return row;
@@ -59,7 +57,7 @@ async function refresh() {
   get('unlock-title').textContent = title;
   get('unlock').textContent = title;
   get('unlock-description').textContent = configured
-    ? 'Unlock once per Chromium session to enable autofill.'
+    ? 'Enter your passphrase to resume autofill.'
     : 'Choose a passphrase of at least 12 characters to encrypt logins on this device.';
   get('confirmation').hidden = configured;
   confirmPassphrase.required = !configured;
@@ -110,16 +108,23 @@ get('lock').addEventListener('click', () => {
   });
 });
 
+removeDialog.addEventListener('close', () => {
+  if (removeDialog.returnValue === 'remove') {
+    void run(async () => {
+      await send('remove', { origin: get('remove-site').textContent });
+      await refresh();
+      siteInput.focus();
+      return 'Login removed.';
+    });
+  }
+});
+
 saveForm.addEventListener('submit', event => {
   event.preventDefault();
   void run(async () => {
     const origin = httpsOrigin(siteInput.value.trim());
-    const { origins } = siteAccess(origin);
     const username = get('username').value;
     const password = get('password').value;
-    if (!await chrome.permissions.request({ origins })) {
-      throw new Error('Allow website access to enable autofill there.');
-    }
     await send('save', { origin, username, password });
     saveForm.reset();
     await refresh();
