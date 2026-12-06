@@ -1,13 +1,10 @@
 import { httpsOrigin, siteAccess } from './site.js';
-import { deriveKey, open, seal } from './vault.js';
+import { deriveKey, forgetKey, loadKey, open, saveKey, seal } from './vault.js';
 
 const local = chrome.storage.local;
-const session = chrome.storage.session;
 const settingsUrl = chrome.runtime.getURL('options.html');
 const entryPrefix = 'entry:';
 const verifierBinding = 'dots-autofill-v1';
-
-chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());
 
 function listOrigins(items) {
   return Object.keys(items)
@@ -25,6 +22,15 @@ async function registerSite({ id, origins }) {
   }
 }
 
+async function restoreSites(items) {
+  const sites = listOrigins(items).map(siteAccess);
+  for (const access of new Map(sites.map(site => [site.id, site])).values()) {
+    if (await chrome.permissions.contains({ origins: access.origins })) {
+      await registerSite(access);
+    }
+  }
+}
+
 async function unlock(passphrase) {
   const items = await local.get(null);
   const { vault } = items;
@@ -36,7 +42,7 @@ async function unlock(passphrase) {
     const key = await deriveKey(passphrase, salt);
     const verifier = await seal(key, verifierBinding, true);
     await local.set({ vault: { salt: salt.toBase64(), verifier } });
-    await session.set({ key });
+    await saveKey(key);
     return;
   }
 
@@ -47,13 +53,8 @@ async function unlock(passphrase) {
     throw new Error('That passphrase did not unlock the vault.');
   }
   // Reloading an unpacked extension can clear script registrations while keeping the vault.
-  const sites = listOrigins(items).map(siteAccess);
-  for (const access of new Map(sites.map(site => [site.id, site])).values()) {
-    if (await chrome.permissions.contains({ origins: access.origins })) {
-      await registerSite(access);
-    }
-  }
-  await session.set({ key });
+  await restoreSites(items);
+  await saveKey(key);
 }
 
 async function save(message, key) {
@@ -87,7 +88,13 @@ async function remove(input) {
 }
 
 async function manage(message) {
-  const { key } = await session.get('key');
+  if (message.type === 'unlock') {
+    return unlock(message.passphrase);
+  }
+  if (message.type === 'lock') {
+    return forgetKey();
+  }
+  const key = await loadKey();
   if (message.type === 'state') {
     const items = await local.get(null);
     return {
@@ -95,12 +102,6 @@ async function manage(message) {
       unlocked: Boolean(key),
       origins: key ? listOrigins(items) : [],
     };
-  }
-  if (message.type === 'unlock') {
-    return unlock(message.passphrase);
-  }
-  if (message.type === 'lock') {
-    return session.remove('key');
   }
   if (!key) {
     throw new Error('Unlock the vault first.');
@@ -122,7 +123,7 @@ async function credentialsFor(sender) {
   if (sender.origin !== origin || !await chrome.permissions.contains({ origins: siteAccess(origin).origins })) {
     return;
   }
-  const { key } = await session.get('key');
+  const key = await loadKey();
   if (!key) {
     return;
   }
@@ -135,14 +136,19 @@ async function credentialsFor(sender) {
 
 // Keep credential reads, locking, and settings writes in order across tabs.
 let pending = local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (!message || sender.id !== chrome.runtime.id) {
-    return;
-  }
-  const fromSettings = sender.url === settingsUrl && sender.frameId <= 0;
-  if (!fromSettings && message.type !== 'credentials') {
-    return;
-  }
+
+function resumeAutofill() {
+  pending = pending.then(async () => {
+    if (await loadKey()) {
+      await restoreSites(await local.get(null));
+    }
+  }).catch(error => console.error('Could not restore autofill sites:', error));
+}
+
+chrome.runtime.onStartup.addListener(resumeAutofill);
+chrome.runtime.onInstalled.addListener(resumeAutofill);
+
+function queueMessage(message, sender, fromSettings, respond) {
   pending = pending.then(async () => {
     try {
       const data = fromSettings ? await manage(message) : await credentialsFor(sender);
@@ -151,5 +157,33 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       respond({ error: fromSettings ? error.message : 'Autofill unavailable.' });
     }
   });
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (!message || sender.id !== chrome.runtime.id) {
+    return;
+  }
+  const fromSettings = sender.url === settingsUrl && (sender.frameId === 0 || !sender.tab);
+  if (!fromSettings && message.type !== 'credentials') {
+    return;
+  }
+  if (fromSettings && message.type === 'save') {
+    // Chrome can dismiss the popup when its permission dialog opens.
+    // Request access during the save click and let the worker finish the write.
+    try {
+      const { origins } = siteAccess(httpsOrigin(message.origin));
+      chrome.permissions.request({ origins }).then(granted => {
+        if (granted) {
+          queueMessage(message, sender, fromSettings, respond);
+        } else {
+          respond({ error: 'Allow website access to enable autofill there.' });
+        }
+      }).catch(error => respond({ error: error.message }));
+    } catch (error) {
+      respond({ error: error.message });
+    }
+  } else {
+    queueMessage(message, sender, fromSettings, respond);
+  }
   return true;
 });

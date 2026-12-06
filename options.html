@@ -11,7 +11,7 @@
 <body>
   <main>
     <header>
-      <h1>Dots Autofill</h1>
+      <h1><img src="icons/dots-32.png" alt="" width="24" height="24">Dots Autofill</h1>
       <button type="button" id="lock" class="outlined" hidden>Lock vault</button>
     </header>
     <p id="status" role="status"></p>
@@ -31,7 +31,7 @@
     </section>
 
     <div id="unlocked" hidden>
-      <p class="session-note">Autofill stays available until you lock the vault or restart Chromium. Anyone who controls this browser can inspect filled passwords.</p>
+      <p class="vault-note">The vault stays unlocked across restarts until you lock it. Anyone with access to this profile can use saved logins.</p>
       <section aria-labelledby="save-title">
         <h2 id="save-title">Save a login</h2>
         <form id="save-form" autocomplete="off">
@@ -53,5 +53,13 @@
       </section>
     </div>
   </main>
+  <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-site">
+    <h2 id="remove-title">Remove saved login?</h2>
+    <p id="remove-site"></p>
+    <form method="dialog">
+      <button class="outlined" value="cancel" autofocus>Cancel</button>
+      <button value="remove">Remove login</button>
+    </form>
+  </dialog>
 </body>
 </html>
